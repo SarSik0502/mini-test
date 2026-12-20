@@ -1,0 +1,15 @@
+[Unit]
+Description=Mini-test journald to Logstash
+After=docker.service
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/lib/mini-test-journal.py
+DynamicUser=yes
+SupplementaryGroups=systemd-journal
+StateDirectory=mini-test-logs
+NoNewPrivileges=yes
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

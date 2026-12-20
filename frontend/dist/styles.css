@@ -255,3 +255,26 @@ button:disabled {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+[hidden] { display: none !important; }
+nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+  padding: 1rem 5vw;
+  background: #fff;
+  border-bottom: 1px solid var(--border);
+}
+nav strong { margin-right: auto; }
+.login { max-width: 26rem; }
+.login h1, #users h1 { margin-bottom: 1.5rem; }
+.account-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 40% auto;
+  gap: .75rem;
+  align-items: center;
+  padding: .8rem 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}

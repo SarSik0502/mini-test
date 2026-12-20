@@ -18,7 +18,7 @@ add_library(mini-test-common STATIC database.cpp jetstream.cpp)
 target_include_directories(mini-test-common PUBLIC ${NATS_INCLUDE_DIR})
 target_link_libraries(mini-test-common PUBLIC PostgreSQL::PostgreSQL ${NATS_LIBRARY})
 
-add_executable(mini-test-api main.cpp)
+add_executable(mini-test-api main.cpp access.cpp)
 target_link_libraries(mini-test-api PRIVATE
     mini-test-common
     ICU::uc
@@ -28,4 +28,4 @@ target_link_libraries(mini-test-api PRIVATE
 )
 
 add_executable(mini-test-worker worker.cpp)
-target_link_libraries(mini-test-worker PRIVATE mini-test-common nlohmann_json::nlohmann_json)
+target_link_libraries(mini-test-worker PRIVATE mini-test-common PkgConfig::HTTPLIB nlohmann_json::nlohmann_json)

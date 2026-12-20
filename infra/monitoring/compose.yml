@@ -1,0 +1,163 @@
+x-collector: &collector
+  logging: {driver: journald}
+  networks: [monitor]
+  restart: on-failure
+
+x-pg-exporter: &pg-exporter
+  <<: *collector
+  image: prometheuscommunity/postgres-exporter:v0.17.1
+  networks: [data]
+x-nats-exporter: &nats-exporter
+  <<: *collector
+  image: natsio/prometheus-nats-exporter:0.17.3
+  networks: [data]
+
+services:
+  prometheus:
+    <<: *collector
+    image: prom/prometheus:v3.5.0
+    networks:
+      monitor: {ipv4_address: 172.29.143.2}
+      data: {ipv4_address: 172.29.142.30}
+      web: {ipv4_address: 172.29.141.30}
+    volumes:
+      - ./infra/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/monitoring/rules.yml:/etc/prometheus/rules.yml:ro
+      - metrics:/prometheus
+  alertmanager:
+    <<: *collector
+    networks:
+      monitor: {ipv4_address: 172.29.143.10}
+    image: prom/alertmanager:v0.28.1
+    volumes:
+      - ./infra/monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+  grafana:
+    <<: *collector
+    image: grafana/grafana:12.1.1
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_SECURITY_ADMIN_PASSWORD: ${QUIZ_MONITOR_PASSWORD:?Run scripts/start.sh}
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/quiz.json
+      GF_SERVER_ROOT_URL: https://localhost:9443
+    networks:
+      monitor: {ipv4_address: 172.29.143.3}
+    volumes:
+      - ./infra/monitoring/grafana:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+  node:
+    <<: *collector
+    networks:
+      monitor: {ipv4_address: 172.29.143.11}
+    image: prom/node-exporter:v1.9.1
+    pid: host
+    command: ["--path.rootfs=/host"]
+    volumes: ["/:/host:ro,rslave"]
+  pg-metrics:
+    <<: *pg-exporter
+    networks:
+      data: {ipv4_address: 172.29.142.31}
+    environment:
+      DATA_SOURCE_URI: postgres:5432/mini_test?sslmode=disable
+      DATA_SOURCE_USER: quiz_monitor
+      DATA_SOURCE_PASS: ${QUIZ_MONITOR_PASSWORD}
+  standby-metrics:
+    <<: *pg-exporter
+    networks:
+      data: {ipv4_address: 172.29.142.32}
+    environment:
+      DATA_SOURCE_URI: postgres-standby:5432/mini_test?sslmode=disable
+      DATA_SOURCE_USER: quiz_monitor
+      DATA_SOURCE_PASS: ${QUIZ_MONITOR_PASSWORD}
+  redis-metrics:
+    <<: *collector
+    image: oliver006/redis_exporter:v1.74.0
+    networks:
+      data: {ipv4_address: 172.29.142.33}
+    environment:
+      REDIS_ADDR: redis://redis:6379
+  nats-metrics:
+    <<: *nats-exporter
+    networks:
+      data: {ipv4_address: 172.29.142.34}
+    command: ["-varz", "-connz", "-routez", "-jsz=all", "http://nats:8222"]
+  nats2-metrics:
+    <<: *nats-exporter
+    networks:
+      data: {ipv4_address: 172.29.142.35}
+    command: ["-varz", "-connz", "-routez", "-jsz=all", "http://nats-2:8222"]
+  nats3-metrics:
+    <<: *nats-exporter
+    networks:
+      data: {ipv4_address: 172.29.142.36}
+    command: ["-varz", "-connz", "-routez", "-jsz=all", "http://nats-3:8222"]
+  nginx-metrics:
+    <<: *collector
+    image: nginx/nginx-prometheus-exporter:1.4.2
+    networks:
+      web: {ipv4_address: 172.29.141.31}
+    command: ["--nginx.scrape-uri=http://frontend:8081/stub_status"]
+  elk-metrics:
+    <<: *collector
+    image: python:3.13-alpine
+    user: "65534:65534"
+    read_only: true
+    command: ["python", "-B", "/exporter.py"]
+    volumes: ["./infra/monitoring/elk_metrics.py:/exporter.py:ro"]
+    networks:
+      monitor: {ipv4_address: 172.29.143.13}
+  es-metrics:
+    <<: *collector
+    networks:
+      monitor: {ipv4_address: 172.29.143.12}
+    image: quay.io/prometheuscommunity/elasticsearch-exporter:v1.9.0
+    command: ["--es.uri=http://elasticsearch:9200","--es.all","--es.indices"]
+  elasticsearch:
+    <<: *collector
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.10
+    networks:
+      monitor: {ipv4_address: 172.29.143.6}
+    environment:
+      discovery.type: single-node
+      ES_JAVA_OPTS: -Xms768m -Xmx768m
+      xpack.security.enabled: "false"
+      xpack.ml.enabled: "false"
+      ingest.geoip.downloader.enabled: "false"
+    volumes:
+      - elastic-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9200/_cluster/health"]
+      interval: 5s
+      timeout: 4s
+      retries: 40
+  kibana:
+    <<: *collector
+    image: docker.elastic.co/kibana/kibana:8.17.10
+    networks:
+      monitor: {ipv4_address: 172.29.143.4}
+    environment:
+      ELASTICSEARCH_HOSTS: '["http://elasticsearch:9200"]'
+      TELEMETRY_ENABLED: "false"
+      SERVER_PUBLICBASEURL: https://localhost:9444
+    depends_on:
+      elasticsearch: {condition: service_healthy}
+  logstash:
+    <<: *collector
+    image: docker.elastic.co/logstash/logstash:8.17.10
+    environment:
+      LS_JAVA_OPTS: -Xms384m -Xmx384m
+      XPACK_MONITORING_ENABLED: "false"
+      PIPELINE_WORKERS: "1"
+      PIPELINE_ECS_COMPATIBILITY: disabled
+    networks:
+      monitor: {ipv4_address: 172.29.143.7}
+    volumes:
+      - ./infra/monitoring/logstash.conf:/usr/share/logstash/pipeline/logstash.conf:ro
+    depends_on:
+      elasticsearch: {condition: service_healthy}
+
+volumes:
+  metrics:
+  grafana-data:
+  elastic-data:

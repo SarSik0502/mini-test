@@ -1,4 +1,6 @@
 #include "database.hpp"
+#include "metrics.hpp"
+#include <httplib.h>
 #include "jetstream.hpp"
 
 #include <nlohmann/json.hpp>
@@ -11,6 +13,8 @@
 namespace {
 
 using Json = nlohmann::json;
+
+Metrics metrics;
 
 void Grade(natsMsg* message) {
     const auto* data = natsMsg_GetData(message);
@@ -36,12 +40,14 @@ void Grade(natsMsg* message) {
     const auto score_text = std::to_string(score);
     const auto payload = job.dump();
     const auto result = Query(
-        "UPDATE attempts SET score = $1 WHERE id::text = $2 AND job = $3::jsonb "
-        "AND score IS NULL RETURNING id",
+        "UPDATE attempts SET score = $1, graded_at=clock_timestamp() WHERE id::text = $2 AND job = $3::jsonb "
+        "AND score IS NULL RETURNING graded_at - submitted_at > interval '30 seconds' ",
         {score_text.c_str(), id.c_str(), payload.c_str()}
     );
     if (PQntuples(result.get()) != 0) {
-        std::cout << "Graded attempt " << id << ": " << score << '/' << key.size() << std::endl;
+        ++metrics.graded;
+        if (std::string_view(PQgetvalue(result.get(), 0, 0)) == "t") ++metrics.slow;
+        std::cout << Json{{"event","graded"},{"attempt",id},{"score",score},{"total",key.size()}}.dump() << std::endl;
     }
     CheckNats(natsMsg_AckSync(message, nullptr, nullptr), "Acknowledge attempt");
 }
@@ -72,6 +78,11 @@ void Consume() {
 }  // namespace
 
 int main() {
+    httplib::Server server;
+    server.Get("/metrics", [](const httplib::Request&, httplib::Response& response) {
+        response.set_content(metrics.Export(), "text/plain; version=0.0.4");
+    });
+    std::thread listener([&server] { server.listen("0.0.0.0", 9101); });
     while (true) {
         try {
             Consume();

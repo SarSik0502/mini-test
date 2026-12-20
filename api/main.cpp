@@ -1,4 +1,7 @@
+#include "access.hpp"
+#include "metrics.hpp"
 #include "database.hpp"
+#include <chrono>
 #include "jetstream.hpp"
 
 #include <hiredis/hiredis.h>
@@ -15,7 +18,6 @@
 #include <initializer_list>
 #include <iostream>
 #include <memory>
-#include <mutex>
 #include <regex>
 #include <stdexcept>
 #include <string>
@@ -27,10 +29,7 @@ using Json = nlohmann::json;
 using RedisConnection = std::unique_ptr<redisContext, decltype(&redisFree)>;
 using RedisReply = std::unique_ptr<redisReply, decltype(&freeReplyObject)>;
 
-struct ApiError {
-    int status;
-    Json detail;
-};
+Metrics metrics;
 
 struct Question {
     std::string prompt;
@@ -131,7 +130,7 @@ void RequireQuestion(const Result& result) {
 Json ReadQuizSnapshot() {
     const auto result = Query(
         "SELECT json_build_object("
-        "'version', md5(COALESCE(string_agg(id::text || ':' || xmin::text, ',' ORDER BY id), '')), "
+        "'version', (SELECT version FROM quiz_revision), "
         "'questions', COALESCE(json_agg(json_build_object("
         "'id', id, 'prompt', prompt, 'options', options) ORDER BY id), '[]'::json), "
         "'key', COALESCE(json_object_agg(id, correct_option), '{}'::json)) FROM questions"
@@ -162,24 +161,29 @@ RedisConnection ConnectRedis() {
 class QuizCache {
 public:
     void Read(httplib::Response& response) {
-        const std::lock_guard lock(mutex_);
+        const auto revision = Query("SELECT version FROM quiz_revision");
+        const std::string version = PQgetvalue(revision.get(), 0, 0);
         auto redis = ConnectRedis();
         response.set_header("Cache-Control", "no-store");
 
-        if (can_read_cache_ && redis) {
+        if (redis) {
             const RedisReply cached(
                 static_cast<redisReply*>(redisCommand(redis.get(), "GET %s", key_)), freeReplyObject
             );
             if (cached && cached->type == REDIS_REPLY_STRING) {
-                RespondQuiz(response, Json::parse(cached->str, cached->str + cached->len), "HIT");
-                return;
+                const auto quiz = Json::parse(cached->str, cached->str + cached->len, nullptr, false);
+                if (quiz.is_object() && quiz.value("version", "") == version) {
+                    ++metrics.hits;
+                    RespondQuiz(response, quiz, "HIT");
+                    return;
+                }
             }
         }
 
         auto quiz = ReadQuizSnapshot();
         quiz.erase("key");
         const auto body = quiz.dump();
-        can_read_cache_ = false;
+        bool stored_ok = false;
         if (redis) {
             const RedisReply stored(
                 static_cast<redisReply*>(
@@ -187,21 +191,16 @@ public:
                 ),
                 freeReplyObject
             );
-            can_read_cache_ = stored && stored->type == REDIS_REPLY_STATUS &&
+            stored_ok = stored && stored->type == REDIS_REPLY_STATUS &&
                 std::string_view(stored->str, stored->len) == "OK";
         }
-        RespondQuiz(response, quiz, can_read_cache_ ? "MISS" : "BYPASS");
+        if (stored_ok) ++metrics.misses;
+        else ++metrics.bypasses;
+        RespondQuiz(response, quiz, stored_ok ? "MISS" : "BYPASS");
     }
 
     Result WriteQuestion(const char* sql, std::initializer_list<const char*> parameters) {
-        const std::lock_guard lock(mutex_);
-        const bool cache_was_readable = can_read_cache_;
-        can_read_cache_ = false;
         auto result = Query(sql, parameters);
-        if (PQntuples(result.get()) == 0) {
-            can_read_cache_ = cache_was_readable;
-            return result;
-        }
         if (auto redis = ConnectRedis()) {
             const RedisReply removed(
                 static_cast<redisReply*>(redisCommand(redis.get(), "DEL %s", key_)), freeReplyObject
@@ -213,10 +212,6 @@ public:
 private:
     static constexpr char key_[] = "mini-test:quiz:v2";
     static constexpr int ttl_seconds_ = 60;
-    // Serialize writes and cache fills within the single API process.
-    std::mutex mutex_;
-    // After a write or restart, skip GET until this process has stored a fresh value.
-    bool can_read_cache_ = false;
 };
 
 bool IsAttemptId(const std::string& id) {
@@ -226,11 +221,12 @@ bool IsAttemptId(const std::string& id) {
     return std::regex_match(id, pattern);
 }
 
-Result FindAttemptJob(const std::string& id) {
-    return Query("SELECT job, score IS NOT NULL FROM attempts WHERE id = $1", {id.c_str()});
+Result FindAttemptJob(const std::string& id, const Account& user) {
+    return Query("SELECT job, score IS NOT NULL FROM attempts WHERE id = $1 AND owner_id = $2", {id.c_str(), user.id.c_str()});
 }
 
 void SubmitAttempt(const httplib::Request& request, httplib::Response& response) {
+    const auto user = RequireAccount(request);
     const auto payload = Json::parse(request.body, nullptr, false);
     if (!payload.is_object() || !payload.contains("id") || !payload["id"].is_string() ||
         !IsAttemptId(payload["id"].get_ref<const std::string&>()) ||
@@ -248,7 +244,7 @@ void SubmitAttempt(const httplib::Request& request, httplib::Response& response)
         }
     }
 
-    auto attempt = FindAttemptJob(id);
+    auto attempt = FindAttemptJob(id, user);
     if (PQntuples(attempt.get()) == 0) {
         const auto quiz = ReadQuizSnapshot();
         if (version != quiz["version"]) {
@@ -267,12 +263,13 @@ void SubmitAttempt(const httplib::Request& request, httplib::Response& response)
         const auto job = Json{{"id", id}, {"version", version}, {"answers", answers}, {"key", key}}.dump();
         const auto total = std::to_string(key.size());
         attempt = Query(
-            "INSERT INTO attempts (id, job, total) VALUES ($1, $2, $3) "
+            "INSERT INTO attempts (id, job, total, owner_id, submitted_at) VALUES ($1, $2, $3, $4, clock_timestamp()) "
             "ON CONFLICT (id) DO NOTHING RETURNING job, score IS NOT NULL",
-            {id.c_str(), job.c_str(), total.c_str()}
+            {id.c_str(), job.c_str(), total.c_str(), user.id.c_str()}
         );
         if (PQntuples(attempt.get()) == 0) {
-            attempt = FindAttemptJob(id);
+            attempt = FindAttemptJob(id, user);
+            if (!PQntuples(attempt.get())) throw ApiError{409, "Выберите новую попытку"};
         }
     }
 
@@ -283,12 +280,14 @@ void SubmitAttempt(const httplib::Request& request, httplib::Response& response)
     }
     if (std::string_view(PQgetvalue(attempt.get(), 0, 1)) == "f") {
         const auto sequence = JetStream().Publish(id, job);
-        std::cout << "Published attempt " << id << " to JetStream, sequence " << sequence << std::endl;
+        ++metrics.accepted;
+        std::cout << Json{{"event","published"},{"attempt",id},{"sequence",sequence}}.dump() << std::endl;
     }
     RespondJson(response, 202, Json{{"id", id}}.dump());
 }
 
 void ReadAttempt(const httplib::Request& request, httplib::Response& response) {
+    const auto user = RequireAccount(request);
     const auto id = request.matches[1].str();
     if (!IsAttemptId(id)) {
         throw ApiError{422, "Некорректный идентификатор попытки"};
@@ -296,8 +295,8 @@ void ReadAttempt(const httplib::Request& request, httplib::Response& response) {
     const auto result = Query(
         "SELECT json_build_object('id', id, 'score', score, 'total', total, "
         "'status', CASE WHEN score IS NULL THEN 'pending' ELSE 'completed' END) "
-        "FROM attempts WHERE id = $1",
-        {id.c_str()}
+        "FROM attempts WHERE id = $1 AND (owner_id = $2 OR $3 = 'admin')",
+        {id.c_str(), user.id.c_str(), user.role.c_str()}
     );
     if (PQntuples(result.get()) == 0) {
         throw ApiError{404, "Попытка не найдена"};
@@ -311,6 +310,33 @@ void ReadAttempt(const httplib::Request& request, httplib::Response& response) {
 int main() {
     QuizCache quiz_cache;
     httplib::Server server;
+    RegisterAccess(server);
+    using Clock = std::chrono::steady_clock;
+    static thread_local Clock::time_point started;
+    server.set_pre_routing_handler([](const httplib::Request& request, httplib::Response& response) {
+        started = Clock::now();
+        if (request.method != "GET" && request.method != "HEAD" &&
+            request.get_header_value("Content-Type").find("application/json") != 0 &&
+            request.method != "DELETE") {
+            RespondJson(response, 415, R"({"detail":"Ожидается JSON"})");
+            return httplib::Server::HandlerResponse::Handled;
+        }
+        return httplib::Server::HandlerResponse::Unhandled;
+    });
+    server.set_logger([](const httplib::Request& request, const httplib::Response& response) {
+        if (request.path == "/metrics") return;
+        ++metrics.requests;
+        if (response.status >= 400) ++metrics.errors;
+        if ((response.status == 401 && request.path != "/api/me") || response.status == 403) ++metrics.denied;
+        metrics.duration_us += std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-started).count();
+        if (request.path != "/api/hello") {
+            std::cout << Json{{"event","request"},{"method",request.method},{"status",response.status},
+                              {"path",request.path}}.dump() << std::endl;
+        }
+    });
+    server.Get("/metrics", [](const httplib::Request&, httplib::Response& response) {
+        response.set_content(metrics.Export(), "text/plain; version=0.0.4");
+    });
     server.set_payload_max_length(1024 * 1024);
     server.set_exception_handler([](
         const httplib::Request&, httplib::Response& response, std::exception_ptr exception
@@ -334,20 +360,23 @@ int main() {
         response.set_content("hello-world", "text/plain; charset=utf-8");
     });
 
-    server.Get("/api/questions", [](const httplib::Request&, httplib::Response& response) {
+    server.Get("/api/questions", [](const httplib::Request& request, httplib::Response& response) {
+        RequireAccount(request, "teacher");
         const auto result = Query(
             "SELECT COALESCE(json_agg(q ORDER BY q.id), '[]'::json) FROM questions AS q"
         );
         RespondJson(response, 200, PQgetvalue(result.get(), 0, 0));
     });
 
-    server.Get("/api/quiz", [&quiz_cache](const httplib::Request&, httplib::Response& response) {
+    server.Get("/api/quiz", [&quiz_cache](const httplib::Request& request, httplib::Response& response) {
+        RequireAccount(request);
         quiz_cache.Read(response);
     });
     server.Post("/api/attempts", SubmitAttempt);
     server.Get(R"(/api/attempts/([^/]+))", ReadAttempt);
 
     server.Post("/api/questions", [&quiz_cache](const httplib::Request& request, httplib::Response& response) {
+        RequireAccount(request, "teacher");
         const auto question = ReadQuestion(request.body);
         const auto& [prompt, options, correct] = question;
         const auto result = quiz_cache.WriteQuestion(
@@ -361,6 +390,7 @@ int main() {
     const auto question_path = R"(/api/questions/([^/]+))";
     server.Put(question_path, [&quiz_cache](const httplib::Request& request, httplib::Response& response) {
         const auto id = ReadQuestionId(request);
+        RequireAccount(request, "teacher");
         const auto question = ReadQuestion(request.body);
         const auto& [prompt, options, correct] = question;
         const auto result = quiz_cache.WriteQuestion(
@@ -373,6 +403,7 @@ int main() {
     });
 
     server.Delete(question_path, [&quiz_cache](const httplib::Request& request, httplib::Response& response) {
+        RequireAccount(request, "teacher");
         const auto id = ReadQuestionId(request);
         const auto result = quiz_cache.WriteQuestion(
             "DELETE FROM questions WHERE id = $1 RETURNING id", {id.c_str()}

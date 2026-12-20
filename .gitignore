@@ -1,0 +1,12 @@
+.env
+.local/
+output/
+exam.env
+*.crt
+*.crl
+__pycache__/
+*.pyc
+.DS_Store
+*.key
+*.pem
+*.dump

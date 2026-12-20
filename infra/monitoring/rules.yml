@@ -1,0 +1,14 @@
+groups:
+  - name: mini-test
+    rules:
+      - alert: QuizApiDown
+        expr: up{job="api"} == 0
+        for: 10s
+        labels: {severity: critical}
+        annotations:
+          summary: 'API {{ $labels.instance }} недоступен'
+      - alert: QuizAccessDenied
+        expr: sum(increase(quiz_access_denied_total{job="api"}[1m])) >= 3
+        labels: {severity: warning}
+        annotations:
+          summary: 'Серия отказов в доступе за минуту'

@@ -3,16 +3,71 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Редактор вопросов · Мини-тест</title>
+    <title>Мини-тест · Сетевая безопасность</title>
     <link rel="stylesheet" href="/styles.css">
-    <script src="/app.js?v=2" defer></script>
+    <link rel="icon" href="data:,">
   </head>
   <body>
-    <main class="page">
+    <nav id="account" hidden>
+      <strong id="current-user"></strong>
+      <a href="/quiz.html">Пройти тест</a>
+      <a id="account-editor" href="/">Редактор</a>
+      <a id="account-users" href="/users.html">Пользователи</a>
+      <button id="logout" class="secondary">Выйти</button>
+    </nav>
+    <main id="sign-in" class="page login" hidden>
+      <p class="subject">Сетевая безопасность</p>
+      <h1>Мини-тест</h1>
+      <form class="panel" id="login-form">
+        <label class="field">Логин<input name="login" autocomplete="username" required></label>
+        <label class="field">Пароль<input name="password" type="password" autocomplete="current-password" required></label>
+        <p role="status" id="login-message"></p>
+        <button>Войти</button>
+      </form>
+    </main>
+    <main id="users" class="page quiz-page" hidden>
+      <h1>Пользователи</h1>
+      <section class="panel">
+        <h2>Новая учётная запись</h2>
+        <form id="new-account">
+          <label class="field">Логин<input name="login" pattern="[a-zA-Z0-9_.\-]{3,48}" required></label>
+          <label class="field">Пароль<input type="password" autocomplete="new-password" name="password" minlength="12" required></label>
+          <label class="field">Роль<select name="role"><option value="student">Студент</option><option value="teacher">Преподаватель</option><option value="admin">Администратор</option></select></label>
+          <button>Создать пользователя</button>
+        </form>
+        <p id="users-message" role="status"></p>
+        <ul class="questions" id="user-list"></ul>
+      </section>
+    </main>
+    <main id="quiz-screen" class="page quiz-page" hidden>
+      <header class="page-header">
+        <p class="subject">Мини-тест</p>
+        <h1>Тест по сетевой безопасности</h1>
+
+      </header>
+
+      <section class="panel">
+        <p id="quiz-message" class="feedback" role="status">Загружаем вопросы…</p>
+        <button type="button" id="reload-quiz" class="secondary" hidden>Загрузить заново</button>
+        <form id="quiz-form" hidden>
+          <fieldset id="answer-fields">
+            <div id="quiz-questions" class="quiz-questions"></div>
+          </fieldset>
+          <button type="submit" id="submit-answers">Отправить ответы</button>
+        </form>
+        <div id="result-panel" hidden>
+          <h2 id="result-title" tabindex="-1">Результат попытки</h2>
+          <output id="score" class="quiz-score" aria-live="polite" hidden></output>
+          <button type="button" id="check-result" class="secondary" hidden>Проверить снова</button>
+          <a href="/quiz.html">Новая попытка</a>
+        </div>
+      </section>
+    </main>
+    <main id="editor-screen" class="page" hidden>
       <header class="page-header">
         <p class="subject">Мини-тест / Сетевая безопасность</p>
         <h1>Редактор вопросов</h1>
-        <p class="page-link"><a href="/quiz.html">Пройти тест →</a></p>
+
       </header>
 
       <p class="feedback page-feedback" id="feedback" role="status"></p>
@@ -77,5 +132,8 @@
         </div>
       </li>
     </template>
+    <script src="/app.js"></script>
+    <script src="/quiz.js"></script>
+    <script src="/access.js"></script>
   </body>
 </html>

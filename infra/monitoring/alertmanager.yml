@@ -1,0 +1,11 @@
+route:
+  receiver: security-events
+  group_by: [alertname, instance]
+  group_wait: 1s
+  group_interval: 10s
+  repeat_interval: 1h
+receivers:
+  - name: security-events
+    webhook_configs:
+      - url: http://logstash:8080/notifications
+        send_resolved: true
