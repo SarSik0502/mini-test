@@ -2,4 +2,4 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export MINI_TEST_STATE=${MINI_TEST_STATE:-"$HOME/.local/share/mini-test"}
-exec docker compose --env-file "$MINI_TEST_STATE/exam.env" -f docker-compose.yml -f infra/monitoring/compose.yml "$@"
+exec docker compose --env-file "$MINI_TEST_STATE/exam.env" -f docker-compose.yml -f monitoring/compose.yml "$@"

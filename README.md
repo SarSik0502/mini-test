@@ -2,7 +2,38 @@
 
 Преподаватель создаёт вопросы с тремя вариантами ответа. Студент проходит тест и получает балл. Веб-интерфейс написан на HTML, CSS и JavaScript, API и воркер на C++20. Для демонстрации всех десяти этапов достаточно одной Linux-ВМ.
 
+## Где искать код
+
+| Компонент | Папки и файлы |
+| --- | --- |
+| Страницы и действия пользователя | [frontend](frontend) |
+| HTTPS, доступ по IP, WAF и лимит запросов | [nginx](nginx) |
+| Выбор одного из двух подов | [haproxy](haproxy) |
+| Вход, права, вопросы и попытки | [backend/api](backend/api) |
+| Проверка ответов | [backend/worker](backend/worker) |
+| Общий код для PostgreSQL, JetStream и метрик | [backend/common](backend/common) |
+| Схема, миграции и репликация базы | [postgres](postgres) |
+| Кэш вопросов и очередь заданий | [redis](redis) и [nats](nats) |
+| Сетевые правила и служба systemd | [firewall](firewall) |
+| Метрики, журналы и уведомления | [monitoring](monitoring) |
+| Запуск и проверка стенда | [scripts](scripts) и [tests](tests) |
+| Демонстрация и восстановление | [docs](docs) |
+
+Чтобы проследить одну попытку, начни с [отправки формы](frontend/quiz.js).
+[Nginx](nginx/nginx.conf) передаёт запрос в [HAProxy](haproxy/haproxy.cfg).
+[API](backend/api/main.cpp) сохраняет попытку в PostgreSQL и отправляет задание
+в [JetStream](backend/common/jetstream.cpp). [Воркер](backend/worker/worker.cpp)
+записывает балл в базу. Браузер запрашивает его через API.
+
 ## Запуск
+
+### В один шаг на настроенном Mac
+
+Дважды щёлкни по [Мини-тест.command](Мини-тест.command) в папке проекта или по его ярлыку на рабочем столе. Файл запускает существующую ВМ Lima `mini-test`, проверяет сервисы и открывает сайт после ответа API. Папка проекта должна оставаться доступной из ВМ. Закрытие окна терминала не выключает стенд.
+
+На этом Mac из любого каталога терминала доступны команды `mini-test` для запуска и `mini-test stop` для полной остановки вместе с ВМ. При запуске из терминала открой [сайт](https://localhost:8443/) по ссылке в выводе. Если изменился код и нужна пересборка работающего стенда, выполни в ВМ `bash scripts/start.sh`.
+
+### Ручной запуск и требования
 
 На стенде используются Linux с systemd, Docker Engine с Compose v2 (поддержка `gw_priority`), Podman 5.7 с Netavark, nftables, Bash, OpenSSL, curl, Python 3 и sudo. ВМ Lima получила 6 виртуальных процессоров и 12 ГиБ памяти. Нужен доступ к реестрам образов при первой сборке. Подсети 172.29.141.0/24, 172.29.142.0/24 и 172.29.143.0/24 должны быть свободны.
 
@@ -45,7 +76,7 @@ curl --cacert mini-test-ca.crt https://127.0.0.1:8443/api/hello
 ## Этапы 1–3. Как проходит тест
 
 1. Nginx отдаёт страницу и передаёт запросы к API через HAProxy. Оба пода обслуживают одну и ту же сессию.
-2. Преподаватель читает, создаёт, меняет и удаляет вопросы через `GET/POST /api/questions` и `PUT/DELETE /api/questions/{id}`. Схема находится в [db](db) и [migrations](migrations).
+2. Преподаватель читает, создаёт, меняет и удаляет вопросы через `GET/POST /api/questions` и `PUT/DELETE /api/questions/{id}`. Схема находится в [db](postgres/init) и [migrations](postgres/migrations).
 3. `GET /api/quiz` возвращает вопросы без правильных ответов. API сверяет версию из PostgreSQL с записью Redis. Срок кэша 60 секунд. Изменение вопроса меняет версию и удаляет ключ. При сбое Redis API читает БД.
 4. `POST /api/attempts` сохраняет попытку с владельцем и снимком ключа ответов. API публикует задание в JetStream и отвечает 202. Воркер записывает оценку в PostgreSQL, затем подтверждает сообщение. Повторная доставка не меняет готовый балл.
 5. `GET /api/attempts/{id}` возвращает состояние и балл владельцу или администратору. Для другого пользователя ответ 404. При обновлении вопросов до отправки ответов API возвращает 409.
@@ -58,12 +89,12 @@ curl --cacert mini-test-ca.crt https://127.0.0.1:8443/api/hello
 | data, 172.29.142.0/24 | API → PostgreSQL, Redis, NATS. Воркер → PostgreSQL и NATS |
 | monitor, 172.29.143.0/24 | Prometheus, Grafana, Alertmanager, Elasticsearch, Logstash, Kibana и экспортёры |
 
-[Правила nftables](infra/mini-test.nft) ограничивают web и data, включая опрос экспортёров. У monitor отдельная внутренняя сеть Docker. Вход с Mac только через опубликованные порты Nginx на loopback. Внутренние соединения стенда работают без TLS.
+[Правила nftables](firewall/rules.nft) ограничивают web и data, включая опрос экспортёров. У monitor отдельная внутренняя сеть Docker. Вход с Mac только через опубликованные порты Nginx на loopback. Внутренние соединения стенда работают без TLS.
 
 ```sh
 sudo nft list table bridge mini_test
 sudo nft list table inet mini_test
-bash scripts/network.sh
+bash tests/network.sh
 ```
 
 Для показа ошибки войди как teacher и открой редактор. Команда блокирует доступ обоих подов к обоим узлам БД на 30 секунд. Обнови список вопросов. API вернёт 503. Восстанови доступ второй командой или дождись истечения таймера и повтори запрос.
@@ -73,24 +104,34 @@ sudo nft 'add element bridge mini_test blocked_db_clients { 172.29.142.20 timeou
 sudo nft flush set bridge mini_test blocked_db_clients
 ```
 
-[Переключение PostgreSQL, выбор лидера JetStream, бэкап, восстановление и цели обслуживания](infra/ha/README.md). При остановке всей ВМ недоступны оба пода и все реплики.
+[Переключение PostgreSQL, выбор лидера JetStream, бэкап, восстановление и цели обслуживания](docs/high-availability.md). При остановке всей ВМ недоступны оба пода и все реплики.
 
 ## Этапы 6–8. Балансировка и защита
 
 ```sh
-python3 scripts/check.py load
-bash scripts/failover.sh
-python3 scripts/check.py roles
-bash scripts/network.sh
+python3 tests/check.py load
+bash tests/failover.sh
+python3 tests/check.py roles
+bash tests/network.sh
 # После минуты без запросов к сайту на 8443
-python3 scripts/check.py waf
+python3 tests/check.py waf
 ```
 
 - Тест нагрузки делает 200 запросов к внутреннему HAProxy в 8 потоков, считает ответы каждого пода, ошибки и p95. Сценарий отказа выключает api-a, проверяет 80 ответов api-b, возвращает api-a и повторяет нагрузку. Внешний WAF проверяется отдельно.
 - `POST /api/login`, `GET /api/me`, `POST /api/logout` управляют сессией. Пароли хранятся как bcrypt-хеши, в БД хранится хеш токена. Cookie действует 8 часов. Студент проходит тест, преподаватель дополнительно управляет вопросами, администратор создаёт пользователей и назначает роли через `GET/POST /api/users` и `PUT /api/users/{id}`. Проверка прав выполняется в C++ при каждом запросе.
 - Проверка ролей создаёт временного пользователя и вопрос, удаляет их и оставляет одну учебную попытку. Для воспроизводимости во время проверки не редактируй тест параллельно.
 - ACL Nginx принимает запросы с 127.0.0.1 и шлюза Docker 172.29.141.1. Запрос от 172.29.141.2 получает 403. Внешний IP клиента за NAT не различается.
-- [ModSecurity](frontend/waf.conf) проверяет параметры и JSON на признаки SQL-инъекции и XSS. Тест отправляет два контрольных запроса на hello, оба получают 403. [Lua](frontend/limit.lua) ограничивает весь сайт на 8443 десятью допущенными запросами с IP за скользящие 60 секунд. Одиннадцатый получает 429 и Retry-After. После проверки подожди минуту перед показом сайта. Панели мониторинга имеют отдельный вход.
+- [ModSecurity](nginx/waf.conf) проверяет параметры и JSON на признаки SQL-инъекции и XSS. Тест отправляет два контрольных запроса на hello, оба получают 403. [Lua](nginx/limit.lua) по умолчанию пропускает на порт 8443 до 20 запросов с одного IP за скользящие 60 секунд. Запрос № 21 получает 429 и Retry-After. После проверки подожди минуту перед показом сайта. Панели мониторинга имеют отдельный вход.
+
+Для этапа 8 по заданию нужен лимит **10 запросов в минуту**. После запуска стенда переключи только фронтенд и проверь порог в той же оболочке ВМ.
+
+```sh
+export QUIZ_REQUEST_LIMIT=10
+scripts/compose up -d --no-deps frontend
+python3 tests/check.py waf
+```
+
+Для возврата к 20 выполни `unset QUIZ_REQUEST_LIMIT`, затем `scripts/compose up -d --no-deps frontend`. При запуске из новой оболочки без этой переменной Compose использует 20.
 
 ### Отзыв и замена сертификата
 
@@ -109,15 +150,15 @@ openssl verify -crl_check -CAfile "$state/ca/ca.crt" -CRLfile "$state/ca/ca.crl"
 
 ## Этапы 9–10. Мониторинг
 
-Запусти `python3 scripts/monitoring.py` после проверки ролей и сбора метрик. Скрипт проверяет вход на панели, доступность целей и данные Elasticsearch.
+Запусти `python3 tests/monitoring.py` после проверки ролей и сбора метрик. Скрипт проверяет вход на панели, доступность целей и данные Elasticsearch.
 
-[Prometheus](infra/monitoring/prometheus.yml) каждые 5 секунд опрашивает Linux, PostgreSQL, Redis, NATS, Nginx, HAProxy, API, воркер и службы мониторинга. [Grafana](infra/monitoring/grafana/dashboards/quiz.json) показывает доступность, нагрузку, ошибки, задержку, работу кэша, оценки и ресурсы ВМ. Счётчики C++ описаны в [metrics.hpp](api/metrics.hpp). Показатели процесса обнуляются при перезапуске.
+[Prometheus](monitoring/prometheus/prometheus.yml) каждые 5 секунд опрашивает Linux, PostgreSQL, Redis, NATS, Nginx, HAProxy, API, воркер и службы мониторинга. [Grafana](monitoring/grafana/dashboards/quiz.json) показывает доступность, нагрузку, ошибки, задержку, работу кэша, оценки и ресурсы ВМ. Счётчики C++ описаны в [metrics.hpp](backend/common/metrics.hpp). Показатели процесса обнуляются при перезапуске.
 
 Для мониторинга ИБ выбран ELK. Служба mini-test-logs пересылает события контейнеров проекта и сообщения mini-test-drop из journald в Logstash. В Kibana Discover выбери «Мини-тест» и интервал последнего часа. Фильтр уведомлений — `component.keyword : "mini-test-notifications"`. Уведомления поступают через Alertmanager в Logstash и сохраняются в Elasticsearch. Внешних рассылок нет.
 
 | Уведомление | Как воспроизвести | Ожидаемый результат |
 | --- | --- | --- |
-| QuizApiDown | `bash scripts/failover.sh` | После 10 секунд недоступности цели API возникает critical, после возврата пода — resolved |
-| QuizAccessDenied | `python3 scripts/check.py roles` | Рост счётчика отказов минимум на три за минуту даёт warning. Когда события выйдут из окна, появится resolved |
+| QuizApiDown | `bash tests/failover.sh` | После 10 секунд недоступности цели API возникает critical, после возврата пода — resolved |
+| QuizAccessDenied | `python3 tests/check.py roles` | Рост счётчика отказов минимум на три за минуту даёт warning. Когда события выйдут из окна, появится resolved |
 
-[Сценарий защиты и результаты](DEMO.md)
+[Сценарий защиты и результаты](docs/DEMO.md)

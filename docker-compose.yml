@@ -47,8 +47,8 @@ services:
       <<: *postgres-env
     volumes:
       - postgres-data:/var/lib/postgresql/data
-      - ./db:/docker-entrypoint-initdb.d:ro
-      - ./infra/ha:/ha:ro
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+      - ./postgres:/ha:ro
 
   postgres-standby:
     logging: {driver: journald}
@@ -61,7 +61,7 @@ services:
       BOOTSTRAP_FROM: postgres
     volumes:
       - postgres-standby-data:/var/lib/postgresql/data
-      - ./infra/ha:/ha:ro
+      - ./postgres:/ha:ro
 
   redis:
     logging: {driver: journald}
@@ -69,7 +69,9 @@ services:
     networks:
       data:
         ipv4_address: 172.29.142.4
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    command: ["redis-server", "/etc/redis/redis.conf"]
+    volumes:
+      - ./redis/redis.conf:/etc/redis/redis.conf:ro
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 3s
@@ -86,7 +88,7 @@ services:
       NATS_SERVER_NAME: nats
     volumes:
       - nats-data:/data
-      - ./infra/ha/nats.conf:/etc/nats/mini-test.conf:ro
+      - ./nats/nats.conf:/etc/nats/mini-test.conf:ro
 
   nats-2:
     logging: {driver: journald}
@@ -98,7 +100,7 @@ services:
       NATS_SERVER_NAME: nats-2
     volumes:
       - nats-2-data:/data
-      - ./infra/ha/nats.conf:/etc/nats/mini-test.conf:ro
+      - ./nats/nats.conf:/etc/nats/mini-test.conf:ro
 
   nats-3:
     logging: {driver: journald}
@@ -110,7 +112,7 @@ services:
       NATS_SERVER_NAME: nats-3
     volumes:
       - nats-3-data:/data
-      - ./infra/ha/nats.conf:/etc/nats/mini-test.conf:ro
+      - ./nats/nats.conf:/etc/nats/mini-test.conf:ro
 
   migrate:
     logging: {driver: journald}
@@ -125,8 +127,8 @@ services:
       PGPASSWORD: ${MINI_TEST_POSTGRES_PASSWORD:-mini-test-admin-local}
       REPLICATION_PASSWORD: ${MINI_TEST_REPLICATION_PASSWORD:-mini-test-repl-local}
     volumes:
-      - ./migrations:/migrations:ro
-      - ./infra/ha:/ha:ro
+      - ./postgres/migrations:/migrations:ro
+      - ./postgres:/ha:ro
     command: ["/bin/bash", "/ha/migrate.sh"]
 
   haproxy:
@@ -135,12 +137,12 @@ services:
     networks:
       web: {ipv4_address: 172.29.141.5}
     volumes:
-      - ./infra/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+      - ./haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
 
   worker:
     logging: {driver: journald}
     image: mini-test-app:exam
-    build: ./api
+    build: ./backend
     init: true
     networks:
       data:
@@ -155,7 +157,11 @@ services:
 
   frontend:
     logging: {driver: journald}
-    build: ./frontend
+    build:
+      context: .
+      dockerfile: nginx/Dockerfile
+    environment:
+      QUIZ_REQUEST_LIMIT: ${QUIZ_REQUEST_LIMIT:-20}
     networks:
       web:
         ipv4_address: 172.29.141.2

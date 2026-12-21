@@ -1,0 +1,9 @@
+**
+!frontend/
+!frontend/*.html
+!frontend/*.js
+!frontend/*.css
+!nginx/
+!nginx/*.conf
+!nginx/limit.lua
+!nginx/bundle.sh

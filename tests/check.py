@@ -141,21 +141,17 @@ def roles():
 
 
 def waf():
+    limit = int(os.getenv("QUIZ_REQUEST_LIMIT", "20"))
     edge = Client(edge=True)
     assert edge.call("hello") == b"hello-world"
     for label, sample in [("SQLi","1 OR 1=1"), ("XSS","<script>alert(1)</script>")]:
         edge.call("hello?check="+quote(sample,safe=""),expected=403)
         print(f"ModSecurity {label}: 403")
-    for i in range(1,11):
-        try:
-            edge.call("hello")
-        except RuntimeError as error:
-            if "HTTP 429" not in str(error):
-                raise
-            assert i == 10, "Wait 60 seconds with no other HTTPS requests and retry"
-            print(f"Лимит: HTTP 429 после {i} разрешённых запросов, включая контрольный")
-            return
-    raise AssertionError("Лимит не сработал")
+    # The initial hello already consumed one slot. ModSecurity rejects do not count.
+    for _ in range(limit - 1):
+        assert edge.call("hello") == b"hello-world"
+    edge.call("hello", expected=429)
+    print(f"Лимит: HTTP 429 после {limit} разрешённых запросов, включая контрольный")
 
 
 if __name__=="__main__":

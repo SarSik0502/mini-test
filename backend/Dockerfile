@@ -14,7 +14,10 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
-COPY CMakeLists.txt *.cpp *.hpp ./
+COPY CMakeLists.txt ./
+COPY common/ common/
+COPY api/ api/
+COPY worker/ worker/
 RUN cmake -S . -B /build -DCMAKE_BUILD_TYPE=Release \
     && cmake --build /build --parallel
 

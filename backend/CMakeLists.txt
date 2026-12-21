@@ -14,11 +14,11 @@ pkg_check_modules(HIREDIS REQUIRED IMPORTED_TARGET hiredis)
 find_path(NATS_INCLUDE_DIR nats/nats.h REQUIRED)
 find_library(NATS_LIBRARY nats REQUIRED)
 
-add_library(mini-test-common STATIC database.cpp jetstream.cpp)
-target_include_directories(mini-test-common PUBLIC ${NATS_INCLUDE_DIR})
+add_library(mini-test-common STATIC common/database.cpp common/jetstream.cpp)
+target_include_directories(mini-test-common PUBLIC common ${NATS_INCLUDE_DIR})
 target_link_libraries(mini-test-common PUBLIC PostgreSQL::PostgreSQL ${NATS_LIBRARY})
 
-add_executable(mini-test-api main.cpp access.cpp)
+add_executable(mini-test-api api/main.cpp api/access.cpp)
 target_link_libraries(mini-test-api PRIVATE
     mini-test-common
     ICU::uc
@@ -27,5 +27,5 @@ target_link_libraries(mini-test-api PRIVATE
     PkgConfig::HIREDIS
 )
 
-add_executable(mini-test-worker worker.cpp)
+add_executable(mini-test-worker worker/worker.cpp)
 target_link_libraries(mini-test-worker PRIVATE mini-test-common PkgConfig::HTTPLIB nlohmann_json::nlohmann_json)

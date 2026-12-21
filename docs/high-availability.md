@@ -1,6 +1,6 @@
 # Демонстрация отказоустойчивости «Мини-теста»
 
-Команды выполняются в ВМ `mini-test` из каталога проекта. При изменении сетевых правил установи `infra/mini-test.nft` в `/etc/mini-test.nft` и перезагрузи `mini-test-firewall.service`. Стенд запускается командой `bash scripts/start.sh`.
+Команды выполняются в ВМ `mini-test` из каталога проекта. При изменении сетевых правил установи `firewall/rules.nft` в `/etc/mini-test.nft` и перезагрузи `mini-test-firewall.service`. Стенд запускается командой `bash scripts/start.sh`.
 
 ## PostgreSQL
 
