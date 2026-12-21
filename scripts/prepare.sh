@@ -3,18 +3,34 @@ set -euo pipefail
 umask 077
 state_dir=${MINI_TEST_STATE:-"$HOME/.local/share/mini-test"}
 mkdir -p "$state_dir/tls"
-if [[ ! -s "$state_dir/exam.env" ]]; then
+
+# При повторном запуске используем сохранённые пароли.
+env_file="$state_dir/exam.env"
+if [[ ! -s "$env_file" ]]; then
     docker info >/dev/null
-    if ! docker volume inspect mini-test_postgres-data >/dev/null 2>&1; then
-        for role in DB POSTGRES REPLICATION; do
-            printf 'MINI_TEST_%s_PASSWORD=%s\n' "$role" "$(openssl rand -hex 20)"
-        done > "$state_dir/exam.env"
-    fi
-    for role in ADMIN TEACHER STUDENT MONITOR; do
-        printf 'QUIZ_%s_PASSWORD=%s\n' "$role" "$(openssl rand -hex 12)"
-    done >> "$state_dir/exam.env"
+
+    # Если генерация прервётся, не оставляем неполный exam.env.
+    tmp_file=$(mktemp "$state_dir/exam.env.XXXXXX")
+    trap 'rm -f "$tmp_file"' EXIT
+    {
+        # Пароли PostgreSQL нужны только при создании нового тома.
+        if ! docker volume inspect mini-test_postgres-data >/dev/null 2>&1; then
+            echo -n 'MINI_TEST_DB_PASSWORD='; openssl rand -hex 20
+            echo -n 'MINI_TEST_POSTGRES_PASSWORD='; openssl rand -hex 20
+            echo -n 'MINI_TEST_REPLICATION_PASSWORD='; openssl rand -hex 20
+        fi
+
+        # Пользователи приложения и доступ к мониторингу.
+        echo -n 'QUIZ_ADMIN_PASSWORD='; openssl rand -hex 12
+        echo -n 'QUIZ_TEACHER_PASSWORD='; openssl rand -hex 12
+        echo -n 'QUIZ_STUDENT_PASSWORD='; openssl rand -hex 12
+        echo -n 'QUIZ_MONITOR_PASSWORD='; openssl rand -hex 12
+    } > "$tmp_file"
+    mv "$tmp_file" "$env_file"
+    trap - EXIT
 fi
-source "$state_dir/exam.env"
+
+source "$env_file"
 bash scripts/tls.sh >"$state_dir/ca.log" 2>&1
 printf 'monitor:%s\n' "$(printf '%s\n' "$QUIZ_MONITOR_PASSWORD" | openssl passwd -apr1 -stdin)" > "$state_dir/tls/htpasswd"
 chmod 755 "$state_dir/tls"
