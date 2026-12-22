@@ -70,6 +70,10 @@ targets = result["activeTargets"]
 down = [x["labels"] for x in targets if x["health"] != "up"]
 print(f"Prometheus: {len(targets)-len(down)}/{len(targets)} UP", down or "")
 assert not down and len(targets) >= 17
+for minutes in (1, 5, 15):
+    values = query(f'node_load{minutes}{{job="linux"}}')
+    assert values and all(value >= 0 for value in values), f"Invalid LA {minutes}m"
+    print(f"LA {minutes}m", values)
 for name in ["pg_up","redis_up","nginx_up","kibana_up","logstash_up",
              "quiz_attempts_graded_total{job=\"worker\"}", "quiz_http_requests_total{job=\"api\"}"]:
     values = query(name)

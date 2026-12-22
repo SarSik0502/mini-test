@@ -160,6 +160,8 @@ openssl verify -crl_check -CAfile "$state/ca/ca.crt" -CRLfile "$state/ca/ca.crl"
 
 [Prometheus](monitoring/prometheus/prometheus.yml) каждые 5 секунд опрашивает Linux, PostgreSQL, Redis, NATS, Nginx, HAProxy, API, воркер и службы мониторинга. [Grafana](monitoring/grafana/dashboards/quiz.json) показывает доступность, нагрузку, ошибки, задержку, работу кэша, оценки и ресурсы ВМ. Счётчики C++ описаны в [metrics.hpp](backend/common/metrics.hpp). Показатели процесса обнуляются при перезапуске.
 
+[График Load Average](https://localhost:9443/d/mini-test?viewPanel=11) под панелями CPU и памяти показывает нагрузку всей ВМ за 1, 5 и 15 минут. Prometheus получает `node_load1`, `node_load5` и `node_load15` от Node Exporter. Если растёт только минутная линия, нагрузка увеличилась недавно. Чтобы понять причину, сравни LA с загрузкой CPU и ожиданием ввода-вывода.
+
 Для мониторинга ИБ выбран ELK. Служба mini-test-logs пересылает события контейнеров проекта и сообщения mini-test-drop из journald в Logstash. В Kibana Discover выбери «Мини-тест» и интервал последнего часа. Фильтр уведомлений — `component.keyword : "mini-test-notifications"`. Уведомления поступают через Alertmanager в Logstash и сохраняются в Elasticsearch. Внешних рассылок нет.
 
 | Уведомление | Как воспроизвести | Ожидаемый результат |
