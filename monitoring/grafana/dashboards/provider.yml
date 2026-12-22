@@ -2,5 +2,6 @@ apiVersion: 1
 providers:
   - name: Mini-test
     type: file
+    allowUiUpdates: true
     options:
       path: /etc/grafana/provisioning/dashboards

@@ -25,11 +25,17 @@ if [[ ! -s "$env_file" ]]; then
         echo -n 'QUIZ_TEACHER_PASSWORD='; openssl rand -hex 12
         echo -n 'QUIZ_STUDENT_PASSWORD='; openssl rand -hex 12
         echo -n 'QUIZ_MONITOR_PASSWORD='; openssl rand -hex 12
+        echo -n 'QUIZ_GRAFANA_PASSWORD='; openssl rand -hex 12
     } > "$tmp_file"
     mv "$tmp_file" "$env_file"
     trap - EXIT
 fi
 
+# При обновлении стенда сохраняем остальные пароли.
+if ! grep -q '^QUIZ_GRAFANA_PASSWORD=' "$env_file"; then
+    grafana_password=$(openssl rand -hex 12)
+    echo "QUIZ_GRAFANA_PASSWORD=$grafana_password" >> "$env_file"
+fi
 source "$env_file"
 bash scripts/tls.sh >"$state_dir/ca.log" 2>&1
 printf 'monitor:%s\n' "$(printf '%s\n' "$QUIZ_MONITOR_PASSWORD" | openssl passwd -apr1 -stdin)" > "$state_dir/tls/htpasswd"

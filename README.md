@@ -60,9 +60,15 @@ curl --cacert "$HOME/.local/share/mini-test/ca/ca.crt" https://127.0.0.1:8443/ap
 | [Сайт](https://localhost:8443/) | Вход под admin, teacher или student |
 | [Тест](https://localhost:8443/quiz.html) | Все три роли |
 | [Пользователи](https://localhost:8443/users.html) | admin |
-| [Grafana](https://localhost:9443/d/mini-test) | monitor |
+| [Grafana](https://localhost:9443/d/mini-test) | Встроенная форма Grafana, логин `grafana`, пароль из `QUIZ_GRAFANA_PASSWORD` |
 | [Kibana Discover](https://localhost:9444/app/discover) | monitor |
 | [Prometheus](https://localhost:9445/targets) | monitor |
+
+**Вход в Grafana.** Nginx передаёт запросы на порт Grafana по внутренней сети, сохраняя сессию браузера. Пароль для новой установки создаёт `scripts/prepare.sh`. В Kibana и Prometheus по-прежнему действует HTTP Basic через Nginx с пользователем `monitor`.
+
+При обновлении старого стенда запусти `bash scripts/start.sh` из ВМ. Grafana хранит пользователей в томе `grafana-data` и применяет начальные реквизиты только при создании базы. Если профиль ещё не обновляли, войди под прежним администратором (по умолчанию `admin` с прежним паролем мониторинга), измени логин в профиле на `grafana` и установи пароль из `QUIZ_GRAFANA_PASSWORD`. Проверка `python3 tests/monitoring.py` использует эти данные.
+
+Изменения дашборда из интерфейса сохраняются в базе Grafana. При обновлении файла `quiz.json` Grafana может заменить их версией из репозитория. Чтобы сохранить отдельный вариант, используй «Save as».
 
 Сертификат подписан локальным центром. Для проверки с Mac скопируй **только публичный** сертификат. Проверь отпечаток с помощью `openssl x509 -in mini-test-ca.crt -noout -fingerprint -sha256` и сравни с отпечатком в ВМ. Для демонстрации в браузере импортируй проверенный CA в отдельный учебный профиль браузера с собственным хранилищем сертификатов. После защиты удали доверие. Для curl достаточно команды ниже.
 
